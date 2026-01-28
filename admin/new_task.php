@@ -76,7 +76,10 @@ if ($token) {
 
                     // Notify Admin (Green Badge)
                     if ($pid > 0) {
-                        $conn->query("UPDATE room_problems SET admin_notice = 1, notice_msg = 'Technician completed task' WHERE id = $pid");
+                        $notify_stmt = $conn->prepare("UPDATE room_problems SET admin_notice = 1, notice_msg = 'Technician completed task' WHERE id = ?");
+                        $notify_stmt->bind_param("i", $pid);
+                        $notify_stmt->execute();
+                        $notify_stmt->close();
                     }
 
                     $msg = "Success! Task marked as completed.";
@@ -109,8 +112,11 @@ if ($token) {
 
                         // 2. Notify Admin (Orange Badge)
                         if ($pid > 0) {
-                            $safe_reason = $conn->real_escape_string(substr($reason, 0, 80)); // Short preview
-                            $conn->query("UPDATE room_problems SET admin_notice = 1, notice_msg = 'Issue: $safe_reason' WHERE id = $pid");
+                            $notice_msg = 'Issue: ' . substr($reason, 0, 80);
+                            $notify_stmt = $conn->prepare("UPDATE room_problems SET admin_notice = 1, notice_msg = ? WHERE id = ?");
+                            $notify_stmt->bind_param("si", $notice_msg, $pid);
+                            $notify_stmt->execute();
+                            $notify_stmt->close();
                         }
 
                         $msg = "Issue reported. The Admin has been notified.";

@@ -1,8 +1,51 @@
 <?php
 // admin_timetable.php - REDESIGNED & FIXED VERSION
+error_reporting(E_ALL);
+ini_set('display_errors', 0);
+ini_set('log_errors', 1);
+
+// Check if this is an AJAX/API request early
+$is_api_request = isset($_GET['endpoint']) || 
+                  (strpos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false) ||
+                  ($_SERVER['REQUEST_METHOD'] === 'POST' && strpos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== false);
+
+// For API requests, ensure we always return JSON even on fatal errors
+if ($is_api_request) {
+    header('Content-Type: application/json; charset=utf-8');
+    
+    set_error_handler(function($errno, $errstr, $errfile, $errline) {
+        error_log("admin_timetable.php error: [$errno] $errstr in $errfile:$errline");
+        if ($errno === E_NOTICE || $errno === E_WARNING || $errno === E_DEPRECATED) {
+            return true;
+        }
+        echo json_encode(['success' => false, 'msg' => "Error: $errstr"]);
+        exit;
+    });
+    
+    register_shutdown_function(function() {
+        $error = error_get_last();
+        if ($error && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR])) {
+            error_log("admin_timetable.php fatal: " . print_r($error, true));
+            if (ob_get_length()) ob_clean();
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'msg' => 'Fatal error: ' . $error['message']]);
+        }
+    });
+}
+
 session_start();
+
 require_once __DIR__ . '/../includes/db_connect.php';
-require_once __DIR__ . '/../includes/mail_helper.php';
+
+// Include mail_helper only if config is working (optional for this page)
+$mailHelperFile = __DIR__ . '/../includes/mail_helper.php';
+if (file_exists($mailHelperFile)) {
+    try {
+        @include_once $mailHelperFile;
+    } catch (Exception $e) {
+        error_log('admin_timetable: mail_helper error: ' . $e->getMessage());
+    }
+}
 
 // --- Fetch Technicians for Dropdown ---
 $technicians = [];
@@ -46,18 +89,21 @@ if ($isTechAdmin_Check) {
             FROM bookings 
             WHERE tech_token IS NOT NULL 
             AND tech_status != 'Work Done'";
-    $result = $conn->query($sql);
+    $result = @$conn->query($sql);
     if($result) { $row = $result->fetch_row(); $tech_pending = intval($row[0]); }
 } else {
     // Admin: Count Pending Request SESSIONS (Not Slots)
     $sql = "SELECT COUNT(DISTINCT session_id) FROM bookings WHERE status = 'pending'";
-    $result = $conn->query($sql);
+    $result = @$conn->query($sql);
     if($result) { $row = $result->fetch_row(); $pending_approvals = intval($row[0]); }
 
-    // Admin: Count Active Problems
-    $sql = "SELECT COUNT(*) FROM room_problems WHERE status != 'Resolved'";
-    $result = $conn->query($sql);
-    if($result) { $row = $result->fetch_row(); $active_problems = intval($row[0]); }
+    // Admin: Count Active Problems (check if table exists first)
+    $tableCheck = @$conn->query("SHOW TABLES LIKE 'room_problems'");
+    if ($tableCheck && $tableCheck->num_rows > 0) {
+        $sql = "SELECT COUNT(*) FROM room_problems WHERE status != 'Resolved'";
+        $result = @$conn->query($sql);
+        if($result) { $row = $result->fetch_row(); $active_problems = intval($row[0]); }
+    }
 }
 
 // 2. CHECK ACCESS
@@ -126,8 +172,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['endpoint'])) {
                 WHERE room_id = ? AND slot_date BETWEEN ? AND ? AND status NOT IN ('deleted')
                 ORDER BY slot_date, time_start";
         $stmt = $conn->prepare($sql);
+        if (!$stmt) {
+            json_err('Database error: ' . $conn->error);
+        }
         $stmt->bind_param("sss", $room, $start, $end);
-        $stmt->execute();
+        if (!$stmt->execute()) {
+            json_err('Query failed: ' . $stmt->error);
+        }
         $res = $stmt->get_result();
         $out = [];
         $existingKeys = [];
@@ -164,7 +215,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['endpoint'])) {
         }
 
         if ($recurring_table) {
-            $q = "SELECT id, room_id, day_of_week, time_start, time_end, purpose, description, tel, status FROM `{$recurring_table}` WHERE room_id = ? AND (status IS NULL OR status = 'active')";
+            // Check which columns exist in the recurring table
+            $cols_result = $conn->query("SHOW COLUMNS FROM `{$recurring_table}`");
+            $available_cols = [];
+            while ($col = $cols_result->fetch_assoc()) {
+                $available_cols[] = $col['Field'];
+            }
+            
+            // Build SELECT with only available columns
+            $select_cols = ['id', 'room_id', 'day_of_week', 'time_start', 'time_end'];
+            $optional_cols = ['purpose', 'description', 'tel', 'status'];
+            foreach ($optional_cols as $col) {
+                if (in_array($col, $available_cols)) {
+                    $select_cols[] = $col;
+                }
+            }
+            
+            $q = "SELECT " . implode(', ', $select_cols) . " FROM `{$recurring_table}` WHERE room_id = ? AND (status IS NULL OR status = 'active')";
             $rstmt = $conn->prepare($q);
             if ($rstmt) {
                 $rstmt->bind_param("s", $room);
@@ -193,9 +260,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['endpoint'])) {
                                 'id' => 0,
                                 'ticket' => 'REC-' . $rr['id'],
                                 'user_id' => 0,
-                                'purpose' => $rr['purpose'],
-                                'description' => $rr['description'],
-                                'tel' => $rr['tel'],
+                                'purpose' => $rr['purpose'] ?? '',
+                                'description' => $rr['description'] ?? '',
+                                'tel' => $rr['tel'] ?? '',
                                 'slot_date' => $dateStr,
                                 'time_start' => substr($rr['time_start'],0,5),
                                 'time_end' => substr($rr['time_end'],0,5),

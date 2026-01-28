@@ -1,0 +1,70 @@
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+/vendor/
+/node_modules/
+
+# IDE and editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Logs
+/logs/*.log
+*.log
+
+# Cache and temp files
+/cache/
+/tmp/
+*.cache
+
+# Build artifacts
+/build/
+/dist/
+
+# Archives
+*.zip
+*.tar.gz
+*.rar
+
+# Database dumps (keep the schema file)
+*.sql.gz
+!database/room_reservation_db.sql
+
+# PHPMailer manual installation (use Composer instead)
+/PHPMailer-7.0.0/
+
+# Local configuration
+config.local.php
+
+# Uploaded files (if any)
+/uploads/*
+!/uploads/.gitkeep
+
+# Session files
+/sessions/
+
+# Debug files
+*.debug
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+
+# Composer
+composer.phar
+
+# PHPUnit
+.phpunit.result.cache
+/coverage/

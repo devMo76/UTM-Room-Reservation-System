@@ -235,11 +235,11 @@ session_start();
         <div class="forgot-body">
             <?php
             if (isset($_SESSION['message'])) {
-                $message_type = $_SESSION['message_type'];
+                $message_type = $_SESSION['message_type'] === 'success' ? 'success' : 'error';
                 $icon = $message_type === 'success' ? 'fa-circle-check' : 'fa-circle-exclamation';
-                echo '<div class="message ' . $message_type . '">';
+                echo '<div class="message ' . htmlspecialchars($message_type, ENT_QUOTES, 'UTF-8') . '">';
                 echo '<i class="fa-solid ' . $icon . '"></i>';
-                echo '<span>' . $_SESSION['message'] . '</span>';
+                echo '<span>' . htmlspecialchars($_SESSION['message'], ENT_QUOTES, 'UTF-8') . '</span>';
                 echo '</div>';
                 unset($_SESSION['message']);
                 unset($_SESSION['message_type']);

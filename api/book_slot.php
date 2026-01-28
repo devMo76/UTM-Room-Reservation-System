@@ -3,9 +3,34 @@
 ini_set('display_errors', 0); // Hide errors from output to prevent "Network Error"
 ini_set('log_errors', 1);     // Log errors to file instead
 error_reporting(E_ALL);
-session_start();
 
+// Ensure we always output JSON even on fatal errors
 header('Content-Type: application/json; charset=utf-8');
+
+// Custom error handler to catch all errors and return JSON
+set_error_handler(function($errno, $errstr, $errfile, $errline) {
+    error_log("book_slot.php error: [$errno] $errstr in $errfile:$errline");
+    // Don't interrupt for notices/warnings in production
+    if ($errno === E_NOTICE || $errno === E_WARNING || $errno === E_DEPRECATED) {
+        return true;
+    }
+    echo json_encode(['success' => false, 'msg' => 'Server error occurred']);
+    exit;
+});
+
+// Catch fatal errors
+register_shutdown_function(function() {
+    $error = error_get_last();
+    if ($error && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR])) {
+        error_log("book_slot.php fatal: " . print_r($error, true));
+        // Clear any output
+        if (ob_get_length()) ob_clean();
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'msg' => 'Server configuration error']);
+    }
+});
+
+session_start();
 
 // Adjust this path if necessary to match your folder structure
 require_once __DIR__ . '/../includes/db_connect.php';
@@ -21,7 +46,16 @@ $me_type = '';
 if (isset($_SESSION['user_type'])) $me_type = strtolower(trim($_SESSION['user_type']));
 elseif (isset($_SESSION['User_Type'])) $me_type = strtolower(trim($_SESSION['User_Type']));
 
-require_once __DIR__ . '/../includes/mail_helper.php';
+// Include mail helper only if it exists (email is optional)
+$mailHelperFile = __DIR__ . '/../includes/mail_helper.php';
+if (file_exists($mailHelperFile)) {
+    // Suppress errors from mail_helper to prevent breaking the booking
+    try {
+        @include_once $mailHelperFile;
+    } catch (Exception $e) {
+        error_log('Mail helper load error: ' . $e->getMessage());
+    }
+}
 
 /* ---------- GET handlers ---------- */
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -375,13 +409,21 @@ foreach ($slots as $s) {
             $upd_ticket->execute();
             $upd_ticket->close();
         }
+        // Check if active_key column exists before trying to update it
+        $hasActiveKeyCol = false;
+        $checkActiveKey = $conn->query("SHOW COLUMNS FROM bookings LIKE 'active_key'");
+        if ($checkActiveKey && $checkActiveKey->num_rows > 0) $hasActiveKeyCol = true;
+        
         $activeKey = 'BK' . str_pad($newId, 8, '0', STR_PAD_LEFT);
-        $upd = $conn->prepare("UPDATE bookings SET active_key = ? WHERE id = ?");
-        if ($upd) {
-            $upd->bind_param('si', $activeKey, $newId);
-            $upd->execute();
+        if ($hasActiveKeyCol) {
+            $upd = $conn->prepare("UPDATE bookings SET active_key = ? WHERE id = ?");
+            if ($upd) {
+                $upd->bind_param('si', $activeKey, $newId);
+                $upd->execute();
+                $upd->close();
+            }
         }
-        $slotResult = ['id' => (int)$newId, 'date'=>$date,'slot'=>$slotVal,'success'=>true,'status'=>'pending','active_key'=>$activeKey,'ticket'=>$ticket];
+        $slotResult = ['id' => (int)$newId, 'date'=>$date,'slot'=>$slotVal,'success'=>true,'status'=>'pending','ticket'=>$ticket];
         if ($hasSessionCol) $slotResult['session_id'] = $session_id;
         $results[] = $slotResult;
     } else {

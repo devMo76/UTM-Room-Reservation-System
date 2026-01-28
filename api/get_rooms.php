@@ -19,11 +19,11 @@ require_once $dbfile;
 
 if (!isset($conn) || !($conn instanceof mysqli)) json_err('Database connection not available');
 
-// Fetch all active rooms ordered by name
+// Fetch all available rooms ordered by name
 $sql = "
 SELECT room_id, name, capacity, floor
 FROM rooms
-WHERE active = 1
+WHERE status = 'available'
 ORDER BY name ASC
 ";
 

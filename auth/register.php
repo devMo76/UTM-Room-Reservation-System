@@ -538,8 +538,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         const modalMessage = document.getElementById('modalMessage');
 
         function showModal(title, message) {
-            modalTitle.innerText = title;
-            modalMessage.innerHTML = message;
+            modalTitle.textContent = title;
+            modalMessage.textContent = message;
             modal.classList.add('show');
             modal.setAttribute('aria-hidden', 'false');
         }
@@ -556,8 +556,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         const successBtn = document.getElementById('successBtn');
 
         function showSuccessModal(title, message, redirectUrl = null) {
-            successTitle.innerText = title;
-            successMessage.innerHTML = message;
+            successTitle.textContent = title;
+            successMessage.textContent = message;
             successModal.classList.add('show');
             successModal.setAttribute('aria-hidden', 'false');
 
@@ -587,13 +587,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         // Trigger PHP Server-Side Errors
         <?php if (!empty($server_error_msg)) : ?>
-            showModal("<?php echo addslashes($server_error_title); ?>", "<?php echo addslashes($server_error_msg); ?>");
+            showModal(<?php echo json_encode($server_error_title); ?>, <?php echo json_encode($server_error_msg); ?>);
         <?php endif; ?>
 
         // Trigger PHP Server-Side Success
         <?php if (!empty($server_success_msg)) : ?>
             // show success modal and redirect to login when button clicked
-            showSuccessModal("<?php echo addslashes($server_success_title); ?>", "<?php echo addslashes($server_success_msg); ?>", "<?php echo addslashes($server_success_redirect); ?>");
+            showSuccessModal(<?php echo json_encode($server_success_title); ?>, <?php echo json_encode($server_success_msg); ?>, <?php echo json_encode($server_success_redirect); ?>);
         <?php endif; ?>
 
         // Password Toggle

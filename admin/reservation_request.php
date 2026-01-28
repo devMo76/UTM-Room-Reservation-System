@@ -27,18 +27,21 @@ $active_problems = 0;
 if ($isTechAdmin) {
     // Tech Admin: Count Pending Repair SESSIONS (Not Slots)
     $sql = "SELECT COUNT(DISTINCT session_id) FROM bookings WHERE tech_token IS NOT NULL AND tech_status != 'Work Done'";
-    $result = $conn->query($sql);
+    $result = @$conn->query($sql);
     if($result) { $row = $result->fetch_row(); $tech_pending = intval($row[0]); }
 } else {
     // Admin: Count Pending Request Sessions
     $sql = "SELECT COUNT(DISTINCT session_id) FROM bookings WHERE status = 'pending'";
-    $result = $conn->query($sql);
+    $result = @$conn->query($sql);
     if($result) { $row = $result->fetch_row(); $pending_approvals = intval($row[0]); }
 
-    // Admin: Count Active Problems
-    $sql = "SELECT COUNT(*) FROM room_problems WHERE status != 'Resolved'";
-    $result = $conn->query($sql);
-    if($result) { $row = $result->fetch_row(); $active_problems = intval($row[0]); }
+    // Admin: Count Active Problems (check if table exists first)
+    $tableCheck = @$conn->query("SHOW TABLES LIKE 'room_problems'");
+    if ($tableCheck && $tableCheck->num_rows > 0) {
+        $sql = "SELECT COUNT(*) FROM room_problems WHERE status != 'Resolved'";
+        $result = @$conn->query($sql);
+        if($result) { $row = $result->fetch_row(); $active_problems = intval($row[0]); }
+    }
 }
 
 // Determine current tab/filter
@@ -49,17 +52,29 @@ if (!in_array($filter, $allowed_filters)) $filter = 'pending';
 // Get search query
 $search_room = trim($_GET['search_room'] ?? '');
 
-// Build WHERE clause
+// Build parameterized WHERE clause
 $where = [];
-if ($filter !== 'all') $where[] = "b.status='" . $conn->real_escape_string($filter) . "'";
-if ($search_room !== '') {
-    $search_room_safe = $conn->real_escape_string($search_room);
-    $where[] = "(r.name LIKE '%$search_room_safe%' OR r.room_id LIKE '%$search_room_safe%')";
+$params = [];
+$types = "";
+
+if ($filter !== 'all') {
+    $where[] = "b.status = ?";
+    $params[] = $filter;
+    $types .= "s";
 }
+
+if ($search_room !== '') {
+    $where[] = "(r.name LIKE ? OR r.room_id LIKE ?)";
+    $search_pattern = "%" . $search_room . "%";
+    $params[] = $search_pattern;
+    $params[] = $search_pattern;
+    $types .= "ss";
+}
+
 $where_sql = '';
 if (count($where) > 0) $where_sql = 'WHERE ' . implode(' AND ', $where);
 
-// Fetch bookings grouped by session
+// Fetch bookings grouped by session using prepared statement
 $sql = "
 SELECT 
     b.session_id,
@@ -84,7 +99,12 @@ GROUP BY b.session_id, r.room_id, b.slot_date, r.name, u.username, u.fullname, u
 ORDER BY b.created_at DESC, b.slot_date ASC
 ";
 
-$result = $conn->query($sql);
+$stmt = $conn->prepare($sql);
+if ($types && count($params) > 0) {
+    $stmt->bind_param($types, ...$params);
+}
+$stmt->execute();
+$result = $stmt->get_result();
 
 // Fetch all rooms for dropdown
 $rooms_result = $conn->query("SELECT room_id, name FROM rooms ORDER BY name");

@@ -53,27 +53,57 @@ if ($isTechAdmin) {
 
 // Create Ticket
 if (isset($_POST['action']) && $_POST['action'] === 'create_ticket') {
-    $room_id = $conn->real_escape_string($_POST['room_id']);
-    $title = $conn->real_escape_string($_POST['title']);
-    $desc = $conn->real_escape_string($_POST['description']);
-    $priority = $conn->real_escape_string($_POST['priority']);
+    $room_id = trim($_POST['room_id'] ?? '');
+    $title = trim($_POST['title'] ?? '');
+    $desc = trim($_POST['description'] ?? '');
+    $priority = trim($_POST['priority'] ?? 'Normal');
     $uid = $admin_id;
 
-    $sql = "INSERT INTO room_problems (user_id, room_id, title, description, status, report_source, priority, created_at) 
-            VALUES ('$uid', '$room_id', '$title', '$desc', 'Pending', 'Admin', '$priority', NOW())";
+    // Validate priority
+    $allowed_priorities = ['Normal', 'High', 'Critical'];
+    if (!in_array($priority, $allowed_priorities)) {
+        $priority = 'Normal';
+    }
+
+    // Use prepared statement
+    $stmt = $conn->prepare("INSERT INTO room_problems (user_id, room_id, title, description, status, report_source, priority, created_at) 
+            VALUES (?, ?, ?, ?, 'Pending', 'Admin', ?, NOW())");
     
-    if ($conn->query($sql)) {
-        $new_ticket_id = $conn->insert_id;
-        header("Location: admin_timetable.php?maintenance=" . $new_ticket_id . "&room=" . urlencode($room_id));
-        exit;
+    if ($stmt) {
+        $stmt->bind_param("issss", $uid, $room_id, $title, $desc, $priority);
+        if ($stmt->execute()) {
+            $new_ticket_id = $conn->insert_id;
+            $stmt->close();
+            header("Location: admin_timetable.php?maintenance=" . $new_ticket_id . "&room=" . urlencode($room_id));
+            exit;
+        }
+        $stmt->close();
     }
 }
 
 // Resolve Issue
 if(isset($_POST['resolve_id'])) {
     $problem_id = intval($_POST['resolve_id']);
-    $conn->query("UPDATE room_problems SET status='Resolved', resolved_at=NOW(), admin_notice=0 WHERE id={$problem_id}");
-    $conn->query("DELETE FROM bookings WHERE linked_problem_id={$problem_id}");
+    
+    // Use prepared statements with transaction for atomicity
+    $conn->begin_transaction();
+    try {
+        $stmt1 = $conn->prepare("UPDATE room_problems SET status='Resolved', resolved_at=NOW(), admin_notice=0 WHERE id=?");
+        $stmt1->bind_param("i", $problem_id);
+        $stmt1->execute();
+        $stmt1->close();
+        
+        $stmt2 = $conn->prepare("DELETE FROM bookings WHERE linked_problem_id=?");
+        $stmt2->bind_param("i", $problem_id);
+        $stmt2->execute();
+        $stmt2->close();
+        
+        $conn->commit();
+    } catch (Exception $e) {
+        $conn->rollback();
+        error_log("Error resolving problem: " . $e->getMessage());
+    }
+    
     header("Location: admin_problems.php");
     exit;
 }
@@ -89,34 +119,57 @@ $page = isset($_GET['page']) && is_numeric($_GET['page']) ? (int)$_GET['page'] :
 $limit = 10;
 $offset = ($page - 1) * $limit;
 
+// Build parameterized query
 $where_clauses = [];
+$params = [];
+$types = "";
 
-if ($filter_source === 'user') $where_clauses[] = "p.report_source = 'User'";
-elseif ($filter_source === 'admin') $where_clauses[] = "p.report_source = 'Admin'";
-
-if ($filter_status === 'Pending') $where_clauses[] = "p.status = 'Pending'";
-elseif ($filter_status === 'In Progress') $where_clauses[] = "p.status = 'In Progress'";
-elseif ($filter_status === 'Resolved') $where_clauses[] = "p.status = 'Resolved'";
-
-if ($filter_room !== 'all' && !empty($filter_room)) {
-    $safe_room = $conn->real_escape_string($filter_room);
-    $where_clauses[] = "p.room_id = '$safe_room'";
+// Validate and add source filter
+$allowed_sources = ['user', 'admin'];
+if (in_array($filter_source, $allowed_sources)) {
+    $where_clauses[] = "p.report_source = ?";
+    $params[] = ucfirst($filter_source);
+    $types .= "s";
 }
 
-if (!empty($filter_date)) {
-    $safe_date = $conn->real_escape_string($filter_date);
-    $where_clauses[] = "DATE(p.created_at) = '$safe_date'";
+// Validate and add status filter
+$allowed_statuses = ['Pending', 'In Progress', 'Resolved'];
+if (in_array($filter_status, $allowed_statuses)) {
+    $where_clauses[] = "p.status = ?";
+    $params[] = $filter_status;
+    $types .= "s";
+}
+
+// Add room filter
+if ($filter_room !== 'all' && !empty($filter_room)) {
+    $where_clauses[] = "p.room_id = ?";
+    $params[] = $filter_room;
+    $types .= "s";
+}
+
+// Add date filter (validate date format)
+if (!empty($filter_date) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $filter_date)) {
+    $where_clauses[] = "DATE(p.created_at) = ?";
+    $params[] = $filter_date;
+    $types .= "s";
 }
 
 $where_sql = count($where_clauses) > 0 ? "WHERE " . implode(' AND ', $where_clauses) : "";
 
-$total_result = $conn->query("SELECT COUNT(*) as total FROM room_problems p $where_sql");
+// Count total rows with prepared statement
+$count_sql = "SELECT COUNT(*) as total FROM room_problems p $where_sql";
+$count_stmt = $conn->prepare($count_sql);
+if ($types && count($params) > 0) {
+    $count_stmt->bind_param($types, ...$params);
+}
+$count_stmt->execute();
+$total_result = $count_stmt->get_result();
 $total_rows = $total_result->fetch_assoc()['total'];
 $total_pages = ceil($total_rows / $limit);
+$count_stmt->close();
 
-// FIX: Removed b.notice_msg and b.admin_notice causing the crash.
-// p.* covers them if they exist in room_problems.
-$problems = $conn->query("
+// Fetch problems with prepared statement
+$problems_sql = "
     SELECT p.*, 
            r.name AS room_name, 
            u.username, 
@@ -133,8 +186,16 @@ $problems = $conn->query("
     $where_sql
     GROUP BY p.id
     ORDER BY FIELD(p.status, 'In Progress', 'Pending', 'Resolved'), p.created_at DESC
-    LIMIT $limit OFFSET $offset
-");
+    LIMIT ? OFFSET ?
+";
+
+$problems_stmt = $conn->prepare($problems_sql);
+$params[] = $limit;
+$params[] = $offset;
+$types .= "ii";
+$problems_stmt->bind_param($types, ...$params);
+$problems_stmt->execute();
+$problems = $problems_stmt->get_result();
 
 
 function buildUrl($newParams = []) {

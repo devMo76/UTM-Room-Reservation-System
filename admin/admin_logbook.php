@@ -1,7 +1,125 @@
 <?php
 // admin_logbook.php - View system activity logs
+// Disable output buffering for CSV export
+if (isset($_GET['export'])) {
+    while (ob_get_level()) ob_end_clean();
+}
+
 session_start();
 require_once __DIR__ . '/../includes/db_connect.php';
+
+// --- EARLY CSV EXPORT (before any HTML) ---
+if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+    // Check access first
+    $uType = trim($_SESSION['User_Type'] ?? '');
+    $admin_id = $_SESSION['User_ID'] ?? $_SESSION['id'] ?? null;
+    $username = $_SESSION['username'] ?? '';
+    $isTechAdmin  = (strcasecmp($uType, 'Technical Admin') === 0);
+    $isSuperAdmin = (strcasecmp($uType, 'SuperAdmin') === 0 || strtolower($username) === 'superadmin');
+    $isAdmin      = (strcasecmp($uType, 'Admin') === 0);
+    
+    if (!$admin_id || !($isAdmin || $isTechAdmin || $isSuperAdmin)) {
+        header("Location: loginterface.html");
+        exit;
+    }
+    
+    // Get filter params
+    $search = trim($_GET['search'] ?? '');
+    $action_filter = trim($_GET['action'] ?? '');
+    $start_date = trim($_GET['start'] ?? '');
+    $end_date = trim($_GET['end'] ?? '');
+    
+    // Build WHERE clause
+    $where_clauses = ["1=1"];
+    $params = [];
+    $types = "";
+    
+    if ($search !== '') {
+        $where_clauses[] = "(u.username LIKE ? OR l.action LIKE ?)";
+        $searchParam = "%$search%";
+        $params[] = $searchParam;
+        $params[] = $searchParam;
+        $types .= "ss";
+    }
+    if ($action_filter !== '') {
+        $where_clauses[] = "l.action = ?";
+        $params[] = $action_filter;
+        $types .= "s";
+    }
+    if ($start_date !== '') {
+        $where_clauses[] = "DATE(l.created_at) >= ?";
+        $params[] = $start_date;
+        $types .= "s";
+    }
+    if ($end_date !== '') {
+        $where_clauses[] = "DATE(l.created_at) <= ?";
+        $params[] = $end_date;
+        $types .= "s";
+    }
+    
+    $where_sql = implode(" AND ", $where_clauses);
+    
+    $sql = "SELECT l.id, u.username, l.action, l.booking_id,
+                   b.ticket, r.name AS room_name, r.floor AS room_floor, b.slot_date, b.purpose, b.technician,
+                   l.note, l.ip_address, l.created_at
+            FROM admin_logs l
+            LEFT JOIN users u ON l.admin_id = u.id
+            LEFT JOIN bookings b ON l.booking_id = b.id
+            LEFT JOIN rooms r ON b.room_id = r.room_id
+            WHERE $where_sql
+            ORDER BY l.created_at DESC
+            LIMIT 10000";
+    
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) {
+        header('Content-Type: text/plain');
+        die("Export error: " . $conn->error);
+    }
+    if (!empty($params)) {
+        $stmt->bind_param($types, ...$params);
+    }
+    if (!$stmt->execute()) {
+        header('Content-Type: text/plain');
+        die("Query error: " . $stmt->error);
+    }
+    $res = $stmt->get_result();
+    
+    // Send CSV headers
+    $filename = "admin_logs_" . date('Y-m-d_His') . ".csv";
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: no-cache, no-store, must-revalidate');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+    
+    // Output CSV
+    $output = fopen('php://output', 'w');
+    fprintf($output, chr(0xEF).chr(0xBB).chr(0xBF)); // UTF-8 BOM
+    fputcsv($output, ['Log ID', 'Admin Name', 'Action', 'Booking Ref', 'Ticket', 'Room', 'Floor', 'Date', 'Purpose', 'Technician', 'Note', 'IP Address', 'Timestamp']);
+    
+    while ($row = $res->fetch_assoc()) {
+        fputcsv($output, [
+            $row['id'],
+            $row['username'] ?? '',
+            $row['action'] ?? '',
+            $row['booking_id'] ?? '',
+            $row['ticket'] ?? '',
+            $row['room_name'] ?? '',
+            $row['room_floor'] ?? '',
+            $row['slot_date'] ?? '',
+            $row['purpose'] ?? '',
+            $row['technician'] ?? '',
+            $row['note'] ?? '',
+            $row['ip_address'] ?? '',
+            $row['created_at'] ?? ''
+        ]);
+    }
+    
+    fclose($output);
+    $stmt->close();
+    $conn->close();
+    exit;
+}
 
 // --- 1. ACCESS CONTROL ---
 $uType = trim($_SESSION['User_Type'] ?? '');
@@ -81,51 +199,7 @@ if (!empty($end_date)) {
 
 $where_sql = implode(" AND ", $where_clauses);
 
-// --- 4. EXPORT LOGIC ---
-if (isset($_GET['export'])) {
-    $filename = "admin_logs_" . date('Y-m-d') . ".csv";
-    header('Content-Type: text/csv');
-    header('Content-Disposition: attachment; filename="' . $filename . '"');
-    
-    $output = fopen('php://output', 'w');
-    fputcsv($output, ['Log ID', 'Admin Name', 'Action', 'Booking Ref', 'Ticket', 'Room', 'Floor', 'Date', 'Purpose', 'Technician', 'Note/Details', 'IP Address', 'Timestamp']);
-    
-    $sql = "SELECT l.id, u.username, l.action, l.booking_id,
-                   b.ticket, r.name AS room_name, r.floor AS room_floor, b.slot_date, b.purpose, b.technician,
-                   l.note, l.ip_address, l.created_at
-            FROM admin_logs l
-            LEFT JOIN users u ON l.admin_id = u.id
-            LEFT JOIN bookings b ON l.booking_id = b.id
-            LEFT JOIN rooms r ON b.room_id = r.room_id
-            WHERE $where_sql
-            ORDER BY l.created_at DESC";
-            
-    $stmt = $conn->prepare($sql);
-    if (!empty($params)) $stmt->bind_param($types, ...$params);
-    $stmt->execute();
-    $res = $stmt->get_result();
-    
-    while ($row = $res->fetch_assoc()) {
-        $rowOut = [
-            $row['id'],
-            $row['username'] ?? '',
-            $row['action'] ?? '',
-            $row['booking_id'] ?? '',
-            $row['ticket'] ?? '',
-            $row['room_name'] ?? '',
-            $row['room_floor'] ?? '',
-            $row['slot_date'] ?? '',
-            $row['purpose'] ?? '',
-            $row['technician'] ?? '',
-            $row['note'] ?? '',
-            $row['ip_address'] ?? '',
-            $row['created_at'] ?? ''
-        ];
-        fputcsv($output, $rowOut);
-    }
-    fclose($output);
-    exit;
-}
+// Note: CSV Export is handled at the top of this file (before any HTML output)
 
 // --- 5. FETCH DATA (Enhanced Query) ---
 $count_sql = "SELECT COUNT(*) as total FROM admin_logs l LEFT JOIN users u ON l.admin_id = u.id WHERE $where_sql";
@@ -401,7 +475,7 @@ body { font-family: 'Inter', sans-serif; background: var(--bg-light); min-height
         <div style="margin-left: auto; display:flex; gap:8px;">
             <button type="submit" class="btn btn-primary"><i class="fa-solid fa-filter"></i> Filter</button>
             <a href="admin_logbook.php" class="btn"><i class="fa-solid fa-rotate-left"></i> Reset</a>
-            <a href="<?php echo getQueryLink($page) . '&export=true'; ?>" class="btn btn-success"><i class="fa-solid fa-file-csv"></i> Export CSV</a>
+            <a href="?export=csv&search=<?php echo urlencode($search); ?>&action=<?php echo urlencode($action_filter); ?>&start=<?php echo urlencode($start_date); ?>&end=<?php echo urlencode($end_date); ?>" class="btn btn-success" target="_blank"><i class="fa-solid fa-file-csv"></i> Export CSV</a>
         </div>
        </form>
 
