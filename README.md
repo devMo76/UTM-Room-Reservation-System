@@ -17,7 +17,7 @@ A comprehensive web-based room reservation system designed for Universiti Teknol
 - **Recurring Bookings**: Set up repeating reservations
 - **Problem Management**: Track and assign maintenance tasks
 - **User Management**: Manage user accounts and permissions
-- **Report Generation**: Generate PDF/PPTX reports with booking analytics
+- **Report Generation**: Generate PDF, CSV, and PPTX reports with booking analytics
 
 ### Technical Admin Features
 - **Task Portal**: Receive and update maintenance task status
@@ -34,84 +34,62 @@ A comprehensive web-based room reservation system designed for Universiti Teknol
 
 ## Requirements
 
-- PHP 8.0 or higher
-- MySQL 5.7+ or MariaDB 10.4+
-- Apache/Nginx web server
-- Composer (for dependency management)
-- SMTP server for email functionality
+- PHP 8.0 or higher with `mysqli`. Enable `zip` for PPTX exports.
+- MySQL or MariaDB
+- An SMTP account if you want to send email
 
 ## Installation
 
-### 1. Clone the Repository
+### 1. Configure the application
 
-```bash
-git clone https://github.com/ahmadazfar02/RoomBookingSystem.git
-cd RoomBookingSystem
+Copy `.env.example` to `.env`. Set `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASS`
+to match your local database. Set `SITE_URL` to your local site address and
+`APP_DEBUG` to `false`.
+
+PHPMailer and FPDF are bundled in the repository. PHP can read the environment
+file without installing additional Composer packages.
+
+### 2. Create and import the database
+
+From the repository root, run the following with a MySQL or MariaDB account
+that can create the database. Replace `root` and the database name as needed
+to match your local setup.
+
+```sh
+mysql -u root -p -e "CREATE DATABASE room_reservation_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
+mysql -u root -p room_reservation_db -e "source database/room_reservation_db.sql"
 ```
 
-### 2. Install Dependencies
+You can also create the database and import `database/room_reservation_db.sql`
+in phpMyAdmin. The SQL file seeds rooms.
 
-```bash
-composer install
+### 3. Create the first administrator
+
+Set `SETUP_ADMIN_USERNAME`, `SETUP_ADMIN_EMAIL`, and `SETUP_ADMIN_PASSWORD` in
+your shell environment. Use a unique password and clear the setup variables
+after running the command. Run this from the repository root:
+
+```sh
+php scripts/create_first_admin.php
 ```
 
-### 3. Configure Environment
+The script creates a SuperAdmin account and is available only from the command line.
 
-Copy the example environment file and configure your settings:
+### 4. Start the local website
 
-```bash
-cp .env.example .env
+Make sure PHP can write to the `logs/` directory and its configured session
+directory. From the repository root, run:
+
+```sh
+php -S 127.0.0.1:8000
 ```
 
-Edit `.env` with your configuration:
-
-```env
-# Database Configuration
-DB_HOST=localhost
-DB_NAME=room_reservation_db
-DB_USER=your_username
-DB_PASS=your_password
-
-# Mail Configuration
-MAIL_HOST=smtp.gmail.com
-MAIL_PORT=587
-MAIL_USERNAME=your_email@gmail.com
-MAIL_PASSWORD=your_app_password
-MAIL_ENCRYPTION=tls
-
-# Application Settings
-SITE_URL=http://localhost/RoomBookingSystem
-ADMIN_EMAIL=admin@example.com
-APP_DEBUG=false
-```
-
-### 4. Set Up Database
-
-Import the database schema:
-
-```bash
-mysql -u your_username -p room_reservation_db < database/room_reservation_db.sql
-```
-
-Or use phpMyAdmin to import `database/room_reservation_db.sql`.
-
-### 5. Configure Web Server
-
-For Apache, ensure `mod_rewrite` is enabled. The project can be placed in:
-- XAMPP: `C:\xampp\htdocs\RoomBookingSystem`
-- LAMP: `/var/www/html/RoomBookingSystem`
-
-### 6. Set Permissions (Linux/Mac)
-
-```bash
-chmod 755 -R .
-chmod 777 -R logs/
-```
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with the account you created.
 
 ## Project Structure
 
 ```
-RoomBookingSystem/
+UTM-Room-Reservation-System/
 ├── admin/                  # Admin dashboard pages
 │   ├── index-admin.php     # Admin dashboard
 │   ├── reservation_request.php
@@ -140,12 +118,13 @@ RoomBookingSystem/
 │   ├── config.php          # Configuration
 │   ├── db_connect.php      # Database connection
 │   ├── functions.php       # Helper functions
-│   ├── csrf.php            # CSRF protection
+│   ├── csrf.php            # CSRF helper functions
 │   └── admin_helpers.php   # Admin utilities
 ├── libs/                   # Third-party libraries
 │   └── fpdf/               # PDF generation
-├── logs/                   # Application logs
-├── vendor/                 # Composer dependencies
+├── logs/                   # Local application logs
+├── scripts/                # Command-line administrator setup
+├── vendor/                 # Bundled dependencies
 ├── .env.example            # Environment template
 ├── .gitignore
 ├── composer.json
@@ -154,25 +133,10 @@ RoomBookingSystem/
 └── README.md
 ```
 
-## Default Accounts
+## Authentication
 
-After importing the database, these accounts are available:
-
-| Role | Username | Password |
-|------|----------|----------|
-| Super Admin | superadmin | Admin123* |
-| User | user | user1234 |
-
-**Important**: Change these credentials immediately in production!
-
-## Security Features
-
-- **Prepared Statements**: All database queries use parameterized queries
-- **XSS Protection**: Output escaping with `htmlspecialchars()`
-- **CSRF Protection**: Token-based form protection
-- **Password Hashing**: bcrypt algorithm for password storage
-- **Session Security**: Secure session configuration
-- **Environment Variables**: Sensitive data stored in `.env` file
+The application uses PHP sessions for sign-in. The administrator setup script
+stores passwords as bcrypt hashes. Password reset tokens have an expiration time.
 
 ## API Endpoints
 
@@ -181,7 +145,7 @@ After importing the database, these accounts are available:
 | `/api/get_rooms.php` | GET | List all available rooms |
 | `/api/get_week_schedule.php` | GET | Get weekly timetable for a room |
 | `/api/process_request.php` | POST | Process booking approval/rejection |
-| `/api/generate_reports_action.php` | POST | Generate PDF/PPTX reports |
+| `/api/generate_reports_action.php` | GET | Generate PDF, CSV, and PPTX reports |
 
 ## Configuration Options
 
@@ -194,7 +158,7 @@ For Gmail SMTP, you need to:
 
 ### Time Slots
 
-Default time slots are 50-minute periods from 08:00 to 23:50. Modify in the JavaScript files if needed.
+The timetable displays 50-minute slots starting on the hour, from 08:00 to 23:50.
 
 ## Contributing
 
@@ -215,7 +179,7 @@ Default time slots are 50-minute periods from 08:00 to 23:50. Modify in the Java
 **Email Not Sending**
 - Check SMTP credentials in `.env`
 - For Gmail, ensure App Password is used
-- Check `logs/` for error messages
+- Check the PHP error log for mail errors
 
 **Permission Denied**
 - Ensure `logs/` directory is writable

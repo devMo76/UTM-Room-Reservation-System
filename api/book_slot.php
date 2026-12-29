@@ -440,7 +440,6 @@ if ($fatalError) {
     $conn->commit();
     
     // Email Sending Logic (Kept exactly as original)
-    $ADMIN_EMAIL = 'superuserutm123@gmail.com';
     $subject = "Booking Request Session {$session_id} Room {$room_id}";
     
     // Fetch user details

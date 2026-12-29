@@ -17,8 +17,9 @@
 Thumbs.db
 
 # Logs
-/logs/*.log
 *.log
+/logs/*
+!/logs/.gitkeep
 
 # Cache and temp files
 /cache/
