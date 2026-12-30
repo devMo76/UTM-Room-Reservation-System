@@ -1,205 +1,118 @@
-# UTM Room Booking System
+# UTM Room Reservation System
 
-A comprehensive web-based room reservation system designed for Universiti Teknologi Malaysia (UTM). This system allows students, staff, and lecturers to book rooms while providing administrators with powerful management tools.
+**A campus booking and room operations portal for Universiti Teknologi Malaysia (UTM).** Students, staff, and lecturers can see room availability and request time. Administrators review those requests against the schedule and coordinate maintenance when a room needs attention.
 
-## Features
+![PHP 8.x](https://img.shields.io/badge/PHP-8.x-777BB4?style=flat-square&logo=php&logoColor=white)
+![MySQL and MariaDB](https://img.shields.io/badge/MySQL%20%2F%20MariaDB-SQL-31536A?style=flat-square&logo=mariadb&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-Vanilla-F7DF1E?style=flat-square&logo=javascript&logoColor=222222)
 
-### User Features
-- **Room Booking**: Browse available rooms and book time slots
-- **Booking Status**: Track and manage personal bookings
-- **Cancel Bookings**: Cancel reservations with optional reason
-- **Problem Reporting**: Report room issues directly to maintenance
+[Booking demo](#booking-demo) · [Engineering highlights](#engineering-highlights) · [Architecture](#architecture) · [Run locally](#run-locally)
 
-### Admin Features
-- **Dashboard**: Overview of system statistics and pending actions
-- **Request Management**: Approve or reject booking requests
-- **Timetable View**: Visual calendar of all room bookings
-- **Recurring Bookings**: Set up repeating reservations
-- **Problem Management**: Track and assign maintenance tasks
-- **User Management**: Manage user accounts and permissions
-- **Report Generation**: Generate PDF, CSV, and PPTX reports with booking analytics
+## Booking demo
 
-### Technical Admin Features
-- **Task Portal**: Receive and update maintenance task status
-- **Issue Tracking**: Report problems encountered during maintenance
+![Animated walkthrough of a student selecting two room slots, submitting a request, an administrator approving it, and the student seeing Approved in My Bookings](docs/media/booking-workflow.gif)
 
-## Technology Stack
+A student requests two slots for a project workshop. The administrator reviews them together in the request queue, and the student sees the decision under **My Bookings**. The walkthrough uses a local instance with sample rooms and fictional accounts. [View the timetable as a still image](docs/media/room-timetable.png).
 
-- **Backend**: PHP 8.x
-- **Database**: MySQL / MariaDB
-- **Frontend**: HTML5, CSS3, JavaScript (ES6+)
-- **Email**: PHPMailer for SMTP-based notifications
-- **PDF Generation**: FPDF library
-- **Icons**: Font Awesome 6
+## What the system brings together
 
-## Requirements
+| Role | Workflow |
+| --- | --- |
+| **Campus member** | Check the weekly timetable, request one or more slots, track or cancel a reservation, and report a problem with a room. |
+| **Booking administrator** | Review and approve or reject requests, inspect room schedules, manage users, and export records for operational review. |
+| **Maintenance team** | Review room reports, use maintenance slots to account for room downtime, and let assigned technicians update work through a task link. |
 
-- PHP 8.0 or higher with `mysqli`. Enable `zip` for PPTX exports.
-- MySQL or MariaDB
-- An SMTP account if you want to send email
+![Administrator dashboard showing room totals, recent requests, and the upcoming activity feed after a booking is approved](docs/media/admin-dashboard.png)
 
-## Installation
+## Engineering highlights
 
-### 1. Configure the application
+- **One decision for a multi-slot request.** The [booking endpoint](api/book_slot.php) groups slot rows under a shared session ID and checks for pending, booked, or maintenance records before inserting each slot. The [approval endpoint](api/process_request.php) locks the session rows in a transaction when processing a decision.
+- **Maintenance is part of the room schedule.** The [admin timetable](admin/admin_timetable.php) supports linking an issue to a maintenance block and assigning a technician. The [technician page](admin/technician_task.php) records completion against the assigned task.
+- **Operational records can be exported.** The [admin logbook](admin/admin_logbook.php) supports filtering and CSV export. The [report generator](api/generate_reports_action.php) builds booking summaries, room usage, user activity, and admin log reports as PDF, CSV, or PowerPoint files.
 
-Copy `.env.example` to `.env`. Set `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASS`
-to match your local database. Set `SITE_URL` to your local site address and
-`APP_DEBUG` to `false`.
+## Architecture
 
-PHPMailer and FPDF are bundled in the repository. PHP can read the environment
-file without installing additional Composer packages.
+The browser uses server-rendered PHP pages and HTML views that call PHP endpoints with `fetch`. PHP sessions carry the signed-in user's role, and MySQL or MariaDB stores rooms, booking sessions, maintenance reports, and audit records.
 
-### 2. Create and import the database
+```mermaid
+flowchart LR
+    U["Campus members"] --> W["Browser views"]
+    A["Administrators and technicians"] --> W
+    W --> P["PHP pages and JSON endpoints"]
+    P --> S["PHP sessions and role checks"]
+    P --> D[("MySQL or MariaDB")]
+    P --> M["PHPMailer via SMTP"]
+    P --> R["PDF, CSV and PPTX exports"]
+```
 
-From the repository root, run the following with a MySQL or MariaDB account
-that can create the database. Replace `root` and the database name as needed
-to match your local setup.
+| Layer | Implementation |
+| --- | --- |
+| Interface | HTML, CSS, vanilla JavaScript, Font Awesome |
+| Application | PHP 8.x, PHP sessions, MySQLi prepared statements |
+| Data | [MySQL or MariaDB schema](database/room_reservation_db.sql) with InnoDB tables, foreign keys, and sample rooms |
+| Integration | PHPMailer for SMTP, FPDF for PDF, PHP streams for CSV, ZipArchive for PPTX |
 
-```sh
+Start with the [user timetable](timetable.html), [admin request queue](admin/reservation_request.php), or [database schema](database/room_reservation_db.sql) to trace the workflow in code.
+
+## Run locally
+
+The GIF above is the shareable demo. The local application runs at [http://127.0.0.1:8000](http://127.0.0.1:8000) after setup.
+
+**Prerequisites.** PHP 8.x with `mysqli`, a running MySQL or MariaDB instance, and its command-line client. Enable PHP's `zip` extension for PowerPoint exports. The repository includes the PHPMailer and FPDF files used by the app. SMTP credentials are needed for email delivery.
+
+**1. Clone the project and configure the app.** These commands use Bash, including Git Bash on Windows.
+
+```bash
+git clone https://github.com/devMo76/UTM-Room-Reservation-System.git
+cd UTM-Room-Reservation-System
+cp .env.example .env
+```
+
+In `.env`, set `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASS` for your local database. Set `SITE_URL=http://127.0.0.1:8000` and `APP_DEBUG=false`. The commands below assume the database name from the template.
+
+**2. Create the database and import the sample rooms.** Use a database account with permission to create and import the schema. Substitute `mariadb` if your installation uses that client name.
+
+```bash
 mysql -u root -p -e "CREATE DATABASE room_reservation_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
-mysql -u root -p room_reservation_db -e "source database/room_reservation_db.sql"
+mysql -u root -p room_reservation_db < database/room_reservation_db.sql
 ```
 
-You can also create the database and import `database/room_reservation_db.sql`
-in phpMyAdmin. The SQL file seeds rooms.
+<details>
+<summary>Database setup for the booking walkthrough</summary>
 
-### 3. Create the first administrator
+On a fresh import, the weekly timetable and approval handler expect columns missing from the bundled schema. The recording used these one-time adjustments on its isolated demo database. Run them in the freshly imported database to reproduce the walkthrough.
 
-Set `SETUP_ADMIN_USERNAME`, `SETUP_ADMIN_EMAIL`, and `SETUP_ADMIN_PASSWORD` in
-your shell environment. Use a unique password and clear the setup variables
-after running the command. Run this from the repository root:
+```sql
+ALTER TABLE recurring_bookings ADD COLUMN tel VARCHAR(20) NULL;
 
-```sh
+ALTER TABLE email_logs
+    MODIFY COLUMN recipient VARCHAR(255) NULL,
+    ADD COLUMN admin_log_id INT NULL,
+    ADD COLUMN recipient_email VARCHAR(255) NULL,
+    ADD COLUMN recipient_role VARCHAR(20) NULL,
+    ADD COLUMN message_id VARCHAR(255) NULL,
+    ADD COLUMN in_reply_to VARCHAR(255) NULL;
+```
+
+Select a seeded room from the timetable dropdown. The separate [room finder](api/find_rooms.php) still references legacy columns that the bundled schema does not define.
+
+</details>
+
+**3. Create the first administrator and start the server.** PHP needs write access to its session directory and the project's `logs/` directory.
+
+```bash
+export SETUP_ADMIN_USERNAME=local-admin
+export SETUP_ADMIN_EMAIL=admin@example.com
+read -r -s -p "Admin password: " SETUP_ADMIN_PASSWORD
+printf '\n'
+export SETUP_ADMIN_PASSWORD
 php scripts/create_first_admin.php
-```
-
-The script creates a SuperAdmin account and is available only from the command line.
-
-### 4. Start the local website
-
-Make sure PHP can write to the `logs/` directory and its configured session
-directory. From the repository root, run:
-
-```sh
+unset SETUP_ADMIN_USERNAME SETUP_ADMIN_EMAIL SETUP_ADMIN_PASSWORD
 php -S 127.0.0.1:8000
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with the account you created.
-
-## Project Structure
-
-```
-UTM-Room-Reservation-System/
-├── admin/                  # Admin dashboard pages
-│   ├── index-admin.php     # Admin dashboard
-│   ├── reservation_request.php
-│   ├── admin_timetable.php
-│   ├── admin_problems.php
-│   ├── manage_users.php
-│   └── generate_reports.php
-├── api/                    # API endpoints
-│   ├── get_rooms.php
-│   ├── get_week_schedule.php
-│   ├── process_request.php
-│   └── generate_reports_action.php
-├── assets/
-│   ├── css/               # Stylesheets
-│   ├── images/            # Images and icons
-│   └── js/                # JavaScript files
-├── auth/                   # Authentication pages
-│   ├── login.php
-│   ├── register.php
-│   ├── forgot_password.php
-│   └── logout.php
-├── database/               # Database schema
-│   └── room_reservation_db.sql
-├── includes/               # PHP includes
-│   ├── bootstrap.php       # Application bootstrap
-│   ├── config.php          # Configuration
-│   ├── db_connect.php      # Database connection
-│   ├── functions.php       # Helper functions
-│   ├── csrf.php            # CSRF helper functions
-│   └── admin_helpers.php   # Admin utilities
-├── libs/                   # Third-party libraries
-│   └── fpdf/               # PDF generation
-├── logs/                   # Local application logs
-├── scripts/                # Command-line administrator setup
-├── vendor/                 # Bundled dependencies
-├── .env.example            # Environment template
-├── .gitignore
-├── composer.json
-├── index.php               # Entry point
-├── LICENSE
-└── README.md
-```
-
-## Authentication
-
-The application uses PHP sessions for sign-in. The administrator setup script
-stores passwords as bcrypt hashes. Password reset tokens have an expiration time.
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/get_rooms.php` | GET | List all available rooms |
-| `/api/get_week_schedule.php` | GET | Get weekly timetable for a room |
-| `/api/process_request.php` | POST | Process booking approval/rejection |
-| `/api/generate_reports_action.php` | GET | Generate PDF, CSV, and PPTX reports |
-
-## Configuration Options
-
-### Email Configuration
-
-For Gmail SMTP, you need to:
-1. Enable 2-Factor Authentication
-2. Generate an App Password
-3. Use the App Password in `MAIL_PASSWORD`
-
-### Time Slots
-
-The timetable displays 50-minute slots starting on the hour, from 08:00 to 23:50.
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## Troubleshooting
-
-### Common Issues
-
-**Database Connection Error**
-- Verify `.env` credentials match your MySQL setup
-- Ensure MySQL service is running
-
-**Email Not Sending**
-- Check SMTP credentials in `.env`
-- For Gmail, ensure App Password is used
-- Check the PHP error log for mail errors
-
-**Permission Denied**
-- Ensure `logs/` directory is writable
-- Check file ownership on Linux servers
+Open [the local login page](http://127.0.0.1:8000), then sign in with the administrator username and password you created. To follow both sides of the demo, register a campus account with a UTM email address through the sign-in page and use a separate browser session for each role.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- [PHPMailer](https://github.com/PHPMailer/PHPMailer) - Email sending library
-- [FPDF](http://www.fpdf.org/) - PDF generation library
-- [Font Awesome](https://fontawesome.com/) - Icon library
-- [Inter Font](https://fonts.google.com/specimen/Inter) - UI typography
-
-## Contact
-
-For questions or support, please open an issue on GitHub.
-
----
-
-**UTM Room Booking System** - Simplifying room reservations for the university community.
+Released under the [MIT License](LICENSE).
